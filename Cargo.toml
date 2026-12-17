@@ -15,4 +15,11 @@ serde_json = "1.0"
 bytes = "1.0"
 http-body-util = "0.1"
 http = "1.0"
-toxi-core = { version = "3", path = "../toxi-core" }
+toxi-core = { version = "3" }
+
+# Local development builds against the tree, not the registry. A patch
+# section only applies when this crate is the root being built, so it does
+# not follow the crate into anyone else's build - unlike a path on the
+# dependency itself, which makes the crate unusable as a git dependency.
+[patch.crates-io]
+toxi-core = { path = "../toxi-core" }
