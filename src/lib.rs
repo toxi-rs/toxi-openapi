@@ -580,14 +580,9 @@ impl AutoDocs for toxi_core::Router {
 
 /// Serve pre-serialized bytes with a JSON content type.
 fn json_bytes_response(body: &bytes::Bytes, content_type: &'static str) -> toxi_core::ToxiResponse {
-    use http_body_util::BodyExt;
     let res = http::Response::builder()
         .header(http::header::CONTENT_TYPE, content_type)
-        .body(
-            http_body_util::Full::new(body.clone())
-                .map_err(|e| match e {})
-                .boxed(),
-        )
+        .body(toxi_core::types::Body::from(body.clone()))
         .expect("static docs response builds");
     toxi_core::ToxiResponse::new(res)
 }
