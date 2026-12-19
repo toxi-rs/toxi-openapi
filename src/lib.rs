@@ -565,13 +565,13 @@ impl AutoDocs for toxi_core::Router {
         let spec_json = rendered_json.clone();
         self.get("/openapi.json", move || {
             let spec_json = spec_json.clone();
-            async move { Ok(json_bytes_response(&spec_json, "application/json")) }
+            async move { json_bytes_response(&spec_json, "application/json") }
         });
 
         let spec_docs = rendered_docs;
         self.get("/api/docs", move || {
             let spec_docs = spec_docs.clone();
-            async move { Ok(html_bytes_response(&spec_docs)) }
+            async move { html_bytes_response(&spec_docs) }
         });
 
         self
