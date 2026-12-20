@@ -119,8 +119,10 @@ pub struct Operation {
     /// Parameters for the operation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameters: Option<Vec<Parameter>>,
-    /// Request body schema.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Request body schema. OpenAPI spells this one `requestBody`, and a
+    /// reader that does not find that key shows the operation as taking
+    /// no body at all.
+    #[serde(rename = "requestBody", skip_serializing_if = "Option::is_none")]
     pub request_body: Option<RequestBody>,
     /// Possible responses keyed by status code.
     pub responses: HashMap<String, Response>,
@@ -676,5 +678,56 @@ mod tests {
         let vec_schema = <Vec<i32> as ToSchema>::schema();
         assert!(matches!(string_schema, Schema::Simple { .. }));
         assert!(matches!(vec_schema, Schema::Array { .. }));
+    }
+}
+
+#[cfg(test)]
+mod wire_names {
+    use super::*;
+
+    /// OpenAPI is camelCase on the wire. A described body serialized under
+    /// `request_body` is invisible to Swagger UI and to every generator,
+    /// so the operation reads as taking no body.
+    #[test]
+    fn a_request_body_is_named_the_way_openapi_names_it() {
+        let mut responses = HashMap::new();
+        responses.insert(
+            "200".to_string(),
+            Response {
+                description: "ok".into(),
+                content: None,
+            },
+        );
+        let operation = Operation {
+            summary: Some("create a thing".into()),
+            responses,
+            ..Default::default()
+        }
+        .with_request_body(RequestBody {
+            description: Some("the thing".into()),
+            required: true,
+            content: HashMap::new(),
+        });
+
+        let json = serde_json::to_value(&operation).expect("serialize");
+        assert!(
+            json.get("requestBody").is_some(),
+            "no requestBody key in {json}"
+        );
+        assert!(
+            json.get("request_body").is_none(),
+            "the snake_case key is still there: {json}"
+        );
+    }
+
+    /// And it reads back, so a spec this crate wrote round-trips.
+    #[test]
+    fn the_camel_case_name_deserializes() {
+        let json = serde_json::json!({
+            "requestBody": { "description": "the thing", "required": true, "content": {} },
+            "responses": {}
+        });
+        let operation: Operation = serde_json::from_value(json).expect("deserialize");
+        assert!(operation.request_body.is_some());
     }
 }
