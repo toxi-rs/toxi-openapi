@@ -1,733 +1,81 @@
 //! # Toxi OpenAPI
 //!
-//! Automatic OpenAPI 3.0 schema generation for Toxi applications.
+//! Write an OpenAPI 3.1 document by hand and serve it, with Swagger UI,
+//! from a Toxi router.
 //!
-//! Generates a complete OpenAPI specification from your route definitions,
-//! including request/response schemas, parameter types, and authentication
-//! requirements. Serves the spec as JSON and provides a built-in Swagger UI.
+//! ```rust
+//! use toxi_core::Router;
+//! use toxi_openapi::{
+//!     get_operation, AutoDocs, OpenApiBuilder, Parameter, PathItem, Response, Schema,
+//! };
 //!
-//! ## Quick Start
+//! let spec = OpenApiBuilder::new("Users API", "1.0.0")
+//!     .description("Everything about users")
+//!     .server("https://api.example.com", None)
+//!     .path(
+//!         "/users",
+//!         PathItem::default().with_get(
+//!             get_operation("List users")
+//!                 .add_tag("users")
+//!                 .add_parameter(Parameter::query("page", Schema::integer()))
+//!                 .add_response("200", Response::json("a page", Schema::array(Schema::string()))),
+//!         ),
+//!     )
+//!     .build();
 //!
-//! ```rust,ignore
-//! use toxi_openapi::OpenApiGenerator;
-//!
-//! let generator = OpenApiGenerator::new("My API", "1.0.0");
-//! let spec = generator.generate(&router);
-//! // spec is a JSON-serializable OpenApiSpec struct
+//! // GET /openapi.json and GET /api/docs
+//! let _router = Router::new().with_auto_docs(spec);
 //! ```
-
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-
-/// OpenAPI 3.0 Specification.
-///
-/// Represents the complete OpenAPI document with paths, schemas,
-/// security definitions, and metadata.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OpenApiSpec {
-    /// OpenAPI specification version (e.g. `3.1.0`).
-    pub openapi: String,
-    /// API information metadata.
-    pub info: Info,
-    /// Map of path strings to their definitions.
-    pub paths: HashMap<String, PathItem>,
-    /// Reusable components (schemas, parameters, responses).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub components: Option<Components>,
-    /// API server definitions.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub servers: Option<Vec<Server>>,
-}
-
-/// API information metadata.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Info {
-    /// API title.
-    pub title: String,
-    /// API version string.
-    pub version: String,
-    /// Optional API description.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-}
-
-/// API server definition.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Server {
-    /// Server URL.
-    pub url: String,
-    /// Optional server description.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-}
-
-/// Describes the operations available on a single path.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct PathItem {
-    /// GET operation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub get: Option<Operation>,
-    /// POST operation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub post: Option<Operation>,
-    /// PUT operation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub put: Option<Operation>,
-    /// DELETE operation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub delete: Option<Operation>,
-}
-
-impl PathItem {
-    /// Set the GET operation for this path.
-    pub fn with_get(mut self, operation: Operation) -> Self {
-        self.get = Some(operation);
-        self
-    }
-
-    /// Set the POST operation for this path.
-    pub fn with_post(mut self, operation: Operation) -> Self {
-        self.post = Some(operation);
-        self
-    }
-
-    /// Set the PUT operation for this path.
-    pub fn with_put(mut self, operation: Operation) -> Self {
-        self.put = Some(operation);
-        self
-    }
-
-    /// Set the DELETE operation for this path.
-    pub fn with_delete(mut self, operation: Operation) -> Self {
-        self.delete = Some(operation);
-        self
-    }
-}
-
-/// Describes a single API operation.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct Operation {
-    /// Short summary of the operation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    /// Detailed description of the operation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    /// API tags for grouping operations.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tags: Option<Vec<String>>,
-    /// Parameters for the operation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parameters: Option<Vec<Parameter>>,
-    /// Request body schema. OpenAPI spells this one `requestBody`, and a
-    /// reader that does not find that key shows the operation as taking
-    /// no body at all.
-    #[serde(rename = "requestBody", skip_serializing_if = "Option::is_none")]
-    pub request_body: Option<RequestBody>,
-    /// Possible responses keyed by status code.
-    pub responses: HashMap<String, Response>,
-}
-
-impl Operation {
-    /// Set the operation description.
-    pub fn with_description(mut self, description: impl Into<String>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    /// Add a tag to the operation.
-    pub fn add_tag(mut self, tag: impl Into<String>) -> Self {
-        let tags = self.tags.get_or_insert_with(Vec::new);
-        tags.push(tag.into());
-        self
-    }
-
-    /// Add a parameter to the operation.
-    pub fn add_parameter(mut self, parameter: Parameter) -> Self {
-        let parameters = self.parameters.get_or_insert_with(Vec::new);
-        parameters.push(parameter);
-        self
-    }
-
-    /// Set the request body.
-    pub fn with_request_body(mut self, request_body: RequestBody) -> Self {
-        self.request_body = Some(request_body);
-        self
-    }
-
-    /// Add a response by status code.
-    pub fn add_response(mut self, status_code: impl Into<String>, response: Response) -> Self {
-        self.responses.insert(status_code.into(), response);
-        self
-    }
-}
-
-/// Location of a parameter in the request.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ParameterLocation {
-    /// Query parameter.
-    Query,
-    /// Path parameter.
-    Path,
-    /// Header parameter.
-    Header,
-    /// Cookie parameter.
-    Cookie,
-}
-
-/// A request parameter.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Parameter {
-    /// Parameter name.
-    pub name: String,
-    /// Parameter location (`query`, `path`, `header`, or `cookie`).
-    #[serde(rename = "in")]
-    pub location: String,
-    /// Optional parameter description.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    /// Whether the parameter is required.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub required: Option<bool>,
-    /// Parameter schema.
-    pub schema: Schema,
-}
-
-impl Parameter {
-    /// Create a new parameter with the given name, location, and schema.
-    pub fn new(
-        name: impl Into<String>,
-        location: ParameterLocation,
-        schema: Schema,
-    ) -> Self {
-        let location = match location {
-            ParameterLocation::Query => "query",
-            ParameterLocation::Path => "path",
-            ParameterLocation::Header => "header",
-            ParameterLocation::Cookie => "cookie",
-        }
-        .to_string();
-
-        Self {
-            name: name.into(),
-            location,
-            description: None,
-            required: None,
-            schema,
-        }
-    }
-
-    /// Create a query parameter.
-    pub fn query(name: impl Into<String>, schema: Schema) -> Self {
-        Self::new(name, ParameterLocation::Query, schema)
-    }
-
-    /// Create a path parameter (required by default).
-    pub fn path(name: impl Into<String>, schema: Schema) -> Self {
-        let mut p = Self::new(name, ParameterLocation::Path, schema);
-        p.required = Some(true);
-        p
-    }
-
-    /// Create a header parameter.
-    pub fn header(name: impl Into<String>, schema: Schema) -> Self {
-        Self::new(name, ParameterLocation::Header, schema)
-    }
-
-    /// Create a cookie parameter.
-    pub fn cookie(name: impl Into<String>, schema: Schema) -> Self {
-        Self::new(name, ParameterLocation::Cookie, schema)
-    }
-
-    /// Set the parameter description.
-    pub fn with_description(mut self, description: impl Into<String>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    /// Set whether the parameter is required.
-    pub fn required(mut self, required: bool) -> Self {
-        self.required = Some(required);
-        self
-    }
-}
-
-/// A request body definition.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RequestBody {
-    /// Optional body description.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    /// Whether the body is required.
-    pub required: bool,
-    /// Map of media types to their schemas.
-    pub content: HashMap<String, MediaType>,
-}
-
-impl RequestBody {
-    /// Create a request body with JSON content.
-    pub fn json(schema: Schema) -> Self {
-        let mut content = HashMap::new();
-        content.insert("application/json".to_string(), MediaType { schema });
-        Self {
-            description: None,
-            required: true,
-            content,
-        }
-    }
-
-    /// Set the request body description.
-    pub fn with_description(mut self, description: impl Into<String>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    /// Set whether the request body is required.
-    pub fn required(mut self, required: bool) -> Self {
-        self.required = required;
-        self
-    }
-}
-
-/// An API response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Response {
-    /// Response description.
-    pub description: String,
-    /// Optional response content by media type.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content: Option<HashMap<String, MediaType>>,
-}
-
-impl Response {
-    /// Create a new response with the given description.
-    pub fn new(description: impl Into<String>) -> Self {
-        Self {
-            description: description.into(),
-            content: None,
-        }
-    }
-
-    /// Create a JSON response with the given description and schema.
-    pub fn json(description: impl Into<String>, schema: Schema) -> Self {
-        let mut content = HashMap::new();
-        content.insert("application/json".to_string(), MediaType { schema });
-        Self {
-            description: description.into(),
-            content: Some(content),
-        }
-    }
-}
-
-/// A media type definition.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MediaType {
-    /// Media type schema.
-    pub schema: Schema,
-}
-
-/// JSON Schema representation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Schema {
-    /// A simple scalar type.
-    Simple {
-        /// Schema type name (e.g. `string`, `integer`).
-        #[serde(rename = "type")]
-        type_name: String,
-    },
-    /// An object type with named properties.
-    Object {
-        /// Always `object`.
-        #[serde(rename = "type")]
-        type_name: String,
-        /// Map of property names to their schemas.
-        properties: HashMap<String, Box<Schema>>,
-    },
-    /// An array type with a single item schema.
-    Array {
-        /// Always `array`.
-        #[serde(rename = "type")]
-        type_name: String,
-        /// Schema for array items.
-        items: Box<Schema>,
-    },
-}
-
-impl Schema {
-    /// Create a string schema.
-    pub fn string() -> Self {
-        Self::Simple {
-            type_name: "string".to_string(),
-        }
-    }
-
-    /// Create an integer schema.
-    pub fn integer() -> Self {
-        Self::Simple {
-            type_name: "integer".to_string(),
-        }
-    }
-
-    /// Create a number schema.
-    pub fn number() -> Self {
-        Self::Simple {
-            type_name: "number".to_string(),
-        }
-    }
-
-    /// Create a boolean schema.
-    pub fn boolean() -> Self {
-        Self::Simple {
-            type_name: "boolean".to_string(),
-        }
-    }
-
-    /// Create an object schema with the given properties.
-    pub fn object(properties: HashMap<String, Schema>) -> Self {
-        Self::Object {
-            type_name: "object".to_string(),
-            properties: properties
-                .into_iter()
-                .map(|(k, v)| (k, Box::new(v)))
-                .collect(),
-        }
-    }
-
-    /// Create an array schema with the given item type.
-    pub fn array(items: Schema) -> Self {
-        Self::Array {
-            type_name: "array".to_string(),
-            items: Box::new(items),
-        }
-    }
-}
-
-/// Lightweight schema inference trait for common Rust types.
-pub trait ToSchema {
-    /// Resolve the schema representation for this type.
-    fn schema() -> Schema;
-}
-
-impl ToSchema for String {
-    fn schema() -> Schema {
-        Schema::string()
-    }
-}
-impl ToSchema for bool {
-    fn schema() -> Schema {
-        Schema::boolean()
-    }
-}
-impl ToSchema for i32 {
-    fn schema() -> Schema {
-        Schema::integer()
-    }
-}
-impl ToSchema for i64 {
-    fn schema() -> Schema {
-        Schema::integer()
-    }
-}
-impl ToSchema for u32 {
-    fn schema() -> Schema {
-        Schema::integer()
-    }
-}
-impl ToSchema for u64 {
-    fn schema() -> Schema {
-        Schema::integer()
-    }
-}
-impl ToSchema for f32 {
-    fn schema() -> Schema {
-        Schema::number()
-    }
-}
-impl ToSchema for f64 {
-    fn schema() -> Schema {
-        Schema::number()
-    }
-}
-impl<T: ToSchema> ToSchema for Vec<T> {
-    fn schema() -> Schema {
-        Schema::array(T::schema())
-    }
-}
-
-/// Reusable components container.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct Components {
-    /// Map of schema names to their definitions.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub schemas: Option<HashMap<String, Schema>>,
-}
-
-/// OpenAPI Documentation Builder
-pub struct OpenApiBuilder {
-    spec: OpenApiSpec,
-}
-
-impl OpenApiBuilder {
-    /// Create a new builder with the given title and version.
-    pub fn new(title: impl Into<String>, version: impl Into<String>) -> Self {
-        Self {
-            spec: OpenApiSpec {
-                openapi: "3.1.0".to_string(),
-                info: Info {
-                    title: title.into(),
-                    version: version.into(),
-                    description: None,
-                },
-                paths: HashMap::new(),
-                components: None,
-                servers: None,
-            },
-        }
-    }
-
-    /// Set the API description.
-    pub fn description(mut self, desc: impl Into<String>) -> Self {
-        self.spec.info.description = Some(desc.into());
-        self
-    }
-
-    /// Add a server URL.
-    pub fn server(mut self, url: impl Into<String>, description: Option<String>) -> Self {
-        let servers = self.spec.servers.get_or_insert_with(Vec::new);
-        servers.push(Server {
-            url: url.into(),
-            description,
-        });
-        self
-    }
-
-    /// Add a path item.
-    pub fn path(mut self, path: impl Into<String>, item: PathItem) -> Self {
-        self.spec.paths.insert(path.into(), item);
-        self
-    }
-
-    /// Build the final [`OpenApiSpec`].
-    pub fn build(self) -> OpenApiSpec {
-        self.spec
-    }
-
-    /// Serialize the spec to pretty-printed JSON.
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string_pretty(&self.spec)
-    }
-}
-
-/// Helper to create a GET operation
-pub fn get_operation(summary: impl Into<String>) -> Operation {
-    Operation {
-        summary: Some(summary.into()),
-        description: None,
-        tags: None,
-        parameters: None,
-        request_body: None,
-        responses: HashMap::new(),
-    }
-}
-
-/// Helper to create a POST operation
-pub fn post_operation(summary: impl Into<String>) -> Operation {
-    Operation {
-        summary: Some(summary.into()),
-        description: None,
-        tags: None,
-        parameters: None,
-        request_body: None,
-        responses: HashMap::new(),
-    }
-}
-
-/// Auto-documentation trait for routers
-pub trait AutoDocs {
-    /// Register the /api/docs endpoint with OpenAPI documentation
-    fn with_auto_docs(self, spec: OpenApiSpec) -> Self;
-}
-
-impl AutoDocs for toxi_core::Router {
-    fn with_auto_docs(mut self, spec: OpenApiSpec) -> Self {
-        // Render once at mount: the spec never changes per request, so
-        // cloning the whole document and re-serializing on every docs hit
-        // is pure waste. Both payloads are shared as immutable byte strings
-        // and served without further serialization.
-        let rendered_json = std::sync::Arc::new(
-            bytes::Bytes::from(
-                serde_json::to_vec(&spec).unwrap_or_else(|_| b"{}".to_vec()),
-            ),
-        );
-        let rendered_docs =
-            std::sync::Arc::new(bytes::Bytes::from(generate_docs_html(&spec)));
-
-        let spec_json = rendered_json.clone();
-        self.get("/openapi.json", move || {
-            let spec_json = spec_json.clone();
-            async move { json_bytes_response(&spec_json, "application/json") }
-        });
-
-        let spec_docs = rendered_docs;
-        self.get("/api/docs", move || {
-            let spec_docs = spec_docs.clone();
-            async move { html_bytes_response(&spec_docs) }
-        });
-
-        self
-    }
-}
-
-/// Serve pre-serialized bytes with a JSON content type.
-fn json_bytes_response(body: &bytes::Bytes, content_type: &'static str) -> toxi_core::ToxiResponse {
-    let res = http::Response::builder()
-        .header(http::header::CONTENT_TYPE, content_type)
-        .body(toxi_core::types::Body::from(body.clone()))
-        .expect("static docs response builds");
-    toxi_core::ToxiResponse::new(res)
-}
-
-/// Serve pre-rendered HTML bytes.
-fn html_bytes_response(body: &bytes::Bytes) -> toxi_core::ToxiResponse {
-    json_bytes_response(body, "text/html")
-}
-
-/// Generate HTML documentation page
-pub fn generate_docs_html(spec: &OpenApiSpec) -> String {
-    let spec_json = serde_json::to_string_pretty(spec).unwrap_or_else(|_| "{}".to_string());
-    let safe_title = html_escape(&spec.info.title);
-    let safe_spec_json = spec_json.replace("</script>", "<\\/script>");
-    
-    format!(r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{} - API Documentation</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
-</head>
-<body>
-    <div id="swagger-ui"></div>
-    <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-    <script>
-        const spec = {};
-        SwaggerUIBundle({{
-            spec: spec,
-            dom_id: '#swagger-ui',
-            deepLinking: true,
-            presets: [
-                SwaggerUIBundle.presets.apis,
-                SwaggerUIBundle.SwaggerUIStandalonePreset
-            ],
-        }});
-    </script>
-</body>
-</html>"#, safe_title, safe_spec_json)
-}
-
-fn html_escape(input: &str) -> String {
-    input
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#x27;")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_openapi_builder() {
-        let spec = OpenApiBuilder::new("Test API", "1.0.0")
-            .description("A test API")
-            .server("http://localhost:8080", Some("Local server".to_string()))
-            .build();
-
-        assert_eq!(spec.info.title, "Test API");
-        assert_eq!(spec.info.version, "1.0.0");
-    }
-
-    #[test]
-    fn test_operation_builder_helpers() {
-        let operation = get_operation("Get users")
-            .with_description("Return users")
-            .add_tag("users")
-            .add_parameter(Parameter::query("page", Schema::integer()).required(false))
-            .add_response("200", Response::json("ok", Schema::array(Schema::string())));
-
-        assert_eq!(operation.summary.as_deref(), Some("Get users"));
-        assert_eq!(operation.tags.as_ref().map(Vec::len), Some(1));
-        assert!(operation.responses.contains_key("200"));
-    }
-
-    #[test]
-    fn test_generate_docs_html_escapes_title() {
-        let spec = OpenApiBuilder::new("<script>x</script>", "1.0.0").build();
-        let html = generate_docs_html(&spec);
-        assert!(html.contains("&lt;script&gt;x&lt;/script&gt;"));
-        assert!(!html.contains("<title><script>x</script>"));
-    }
-
-    #[test]
-    fn to_schema_infers_basic_types() {
-        let string_schema = <String as ToSchema>::schema();
-        let vec_schema = <Vec<i32> as ToSchema>::schema();
-        assert!(matches!(string_schema, Schema::Simple { .. }));
-        assert!(matches!(vec_schema, Schema::Array { .. }));
-    }
-}
-
-#[cfg(test)]
-mod wire_names {
-    use super::*;
-
-    /// OpenAPI is camelCase on the wire. A described body serialized under
-    /// `request_body` is invisible to Swagger UI and to every generator,
-    /// so the operation reads as taking no body.
-    #[test]
-    fn a_request_body_is_named_the_way_openapi_names_it() {
-        let mut responses = HashMap::new();
-        responses.insert(
-            "200".to_string(),
-            Response {
-                description: "ok".into(),
-                content: None,
-            },
-        );
-        let operation = Operation {
-            summary: Some("create a thing".into()),
-            responses,
-            ..Default::default()
-        }
-        .with_request_body(RequestBody {
-            description: Some("the thing".into()),
-            required: true,
-            content: HashMap::new(),
-        });
-
-        let json = serde_json::to_value(&operation).expect("serialize");
-        assert!(
-            json.get("requestBody").is_some(),
-            "no requestBody key in {json}"
-        );
-        assert!(
-            json.get("request_body").is_none(),
-            "the snake_case key is still there: {json}"
-        );
-    }
-
-    /// And it reads back, so a spec this crate wrote round-trips.
-    #[test]
-    fn the_camel_case_name_deserializes() {
-        let json = serde_json::json!({
-            "requestBody": { "description": "the thing", "required": true, "content": {} },
-            "responses": {}
-        });
-        let operation: Operation = serde_json::from_value(json).expect("deserialize");
-        assert!(operation.request_body.is_some());
-    }
-}
+//!
+//! ## What is inferred, and what is not
+//!
+//! **Not inferred: anything about your routes.** Nothing here looks at the
+//! router. There is no derive macro, no attribute on a handler, and no
+//! reflection over extractors or return types. Paths, methods, parameters,
+//! request bodies and responses are all values you write, and keeping the
+//! document in step with the handlers is your job. [`AutoDocs`] mounts the
+//! document you built; it does not build one.
+//!
+//! **Inferred: a schema for a few Rust types,** through [`ToSchema`], which
+//! is implemented for `String`, `bool`, `i32`, `i64`, `u32`, `u64`, `f32`,
+//! `f64` and `Vec<T>`. Nothing else, including `&str`, the smaller and the
+//! pointer sized integers, `Option<T>`, maps and your own structs.
+//!
+//! What the type model does not reach: `$ref`, `oneOf`, `anyOf`, `enum`,
+//! `format`, `nullable`, an object's `required` list, and the `patch`,
+//! `head`, `options` and `trace` methods, since [`PathItem`] holds four.
+//! A document needing those is one to write as JSON and serve as a file.
+//!
+//! ## Serving it
+//!
+//! [`AutoDocs::with_auto_docs`] adds `GET /openapi.json` and
+//! `GET /api/docs` to a [`Router`](toxi_core::Router). Both bodies are
+//! rendered once at mount and served as shared bytes, so a hit on either
+//! serializes nothing. The paths are fixed; to put the UI elsewhere, call
+//! [`generate_docs_html`] yourself and serve the result.
+//!
+//! The README works all of this through, including the edges: `responses`
+//! is always serialized even when empty, `paths` is a `HashMap` so its key
+//! order moves between runs, and [`Schema`] serializes to OpenAPI without
+//! reading back.
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeExamples;
+
+/// [`OpenApiBuilder`] and the operation helpers.
+pub mod builder;
+/// [`Schema`] and [`ToSchema`].
+pub mod schema;
+/// Serving the document and the Swagger UI page.
+pub mod serve;
+/// The document types.
+pub mod spec;
+
+pub use builder::{get_operation, post_operation, OpenApiBuilder};
+pub use schema::{Schema, ToSchema};
+pub use serve::{generate_docs_html, AutoDocs};
+pub use spec::{
+    Components, Info, MediaType, OpenApiSpec, Operation, Parameter, ParameterLocation, PathItem,
+    RequestBody, Response, Server,
+};

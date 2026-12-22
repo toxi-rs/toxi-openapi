@@ -18,3 +18,7 @@ bytes = "1.0"
 http-body-util = "0.1"
 http = "1.0"
 toxi-core = { version = "4" }
+
+[dev-dependencies]
+# the README quick start starts a server
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
