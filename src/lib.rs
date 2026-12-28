@@ -27,37 +27,15 @@
 //! let _router = Router::new().with_auto_docs(spec);
 //! ```
 //!
-//! ## What is inferred, and what is not
-//!
-//! **Not inferred: anything about your routes.** Nothing here looks at the
-//! router. There is no derive macro, no attribute on a handler, and no
-//! reflection over extractors or return types. Paths, methods, parameters,
-//! request bodies and responses are all values you write, and keeping the
-//! document in step with the handlers is your job. [`AutoDocs`] mounts the
-//! document you built; it does not build one.
-//!
-//! **Inferred: a schema for a few Rust types,** through [`ToSchema`], which
-//! is implemented for `String`, `bool`, `i32`, `i64`, `u32`, `u64`, `f32`,
-//! `f64` and `Vec<T>`. Nothing else, including `&str`, the smaller and the
-//! pointer sized integers, `Option<T>`, maps and your own structs.
-//!
-//! What the type model does not reach: `$ref`, `oneOf`, `anyOf`, `enum`,
-//! `format`, `nullable`, an object's `required` list, and the `patch`,
-//! `head`, `options` and `trace` methods, since [`PathItem`] holds four.
-//! A document needing those is one to write as JSON and serve as a file.
-//!
-//! ## Serving it
+//! The document is written by hand: nothing is read from your routes.
+//! [`ToSchema`] gives schemas for common Rust types, and [`Schema`] builds
+//! the rest.
 //!
 //! [`AutoDocs::with_auto_docs`] adds `GET /openapi.json` and
-//! `GET /api/docs` to a [`Router`](toxi_core::Router). Both bodies are
-//! rendered once at mount and served as shared bytes, so a hit on either
-//! serializes nothing. The paths are fixed; to put the UI elsewhere, call
-//! [`generate_docs_html`] yourself and serve the result.
+//! `GET /api/docs` to a [`Router`](toxi_core::Router). To serve them at
+//! other paths, call [`generate_docs_html`] yourself.
 //!
-//! The README works all of this through, including the edges: `responses`
-//! is always serialized even when empty, `paths` is a `HashMap` so its key
-//! order moves between runs, and [`Schema`] serializes to OpenAPI without
-//! reading back.
+//! See the README for a full walkthrough.
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
