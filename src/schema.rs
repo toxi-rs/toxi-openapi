@@ -1,176 +1,185 @@
 //! [`Schema`] and [`ToSchema`].
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
-/// The slice of JSON Schema this crate models.
+/// A JSON Schema, as it sits in an OpenAPI 3.1 document.
 ///
-/// Five scalars plus `object` and `array`. No `$ref`, no `oneOf`, no
-/// `enum`, no `format`, no `nullable`, and no `required` list on an
-/// object.
+/// The first four variants are the shapes the constructors build. Anything
+/// else, a schema generated from one of your types included, is kept as
+/// JSON in [`Schema::Json`]. Reading a document back gives the same value
+/// you wrote: a variant only matches when it accounts for every key.
 ///
 /// ```rust
-/// use std::collections::HashMap;
 /// use toxi_openapi::Schema;
 ///
-/// let user = Schema::object(HashMap::from([
-///     ("id".to_string(), Schema::integer()),
-///     ("tags".to_string(), Schema::array(Schema::string())),
-/// ]));
+/// let user = Schema::object([
+///     ("id", Schema::integer()),
+///     ("tags", Schema::array(Schema::string())),
+/// ]);
 ///
 /// let json = serde_json::to_value(&user).unwrap();
 /// assert_eq!(json["type"], "object");
 /// assert_eq!(json["properties"]["tags"]["items"]["type"], "string");
-/// ```
 ///
-/// This serializes to OpenAPI and does not read back: the enum is
-/// `untagged` and [`Schema::Simple`] matches first, so deserializing an
-/// object or an array gives a `Simple` carrying its type name and nothing
-/// else. Build documents with these types; read documents with
-/// `serde_json::Value`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
+/// // and it reads back as it was
+/// let back: Schema = serde_json::from_value(json).unwrap();
+/// assert_eq!(back, user);
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Schema {
-    /// A simple scalar type.
+    /// `{"type": "string"}` and the other scalars.
     Simple {
-        /// Schema type name (e.g. `string`, `integer`).
+        /// The type name, `string`, `integer` and so on.
         #[serde(rename = "type")]
         type_name: String,
     },
-    /// An object type with named properties.
+    /// An object with named properties.
     Object {
         /// Always `object`.
         #[serde(rename = "type")]
         type_name: String,
-        /// Map of property names to their schemas.
-        properties: HashMap<String, Box<Schema>>,
+        /// Property names to their schemas.
+        properties: BTreeMap<String, Box<Schema>>,
     },
-    /// An array type with a single item schema.
+    /// An array of one item schema.
     Array {
         /// Always `array`.
         #[serde(rename = "type")]
         type_name: String,
-        /// Schema for array items.
+        /// The item schema.
         items: Box<Schema>,
     },
+    /// `{"$ref": "#/components/schemas/User"}`.
+    Ref {
+        /// The reference.
+        #[serde(rename = "$ref")]
+        reference: String,
+    },
+    /// Any other schema, as JSON.
+    Json(serde_json::Value),
 }
 
 impl Schema {
-    /// Create a string schema.
+    fn simple(name: &str) -> Self {
+        Self::Simple {
+            type_name: name.to_string(),
+        }
+    }
+
+    /// `{"type": "string"}`.
     pub fn string() -> Self {
-        Self::Simple {
-            type_name: "string".to_string(),
-        }
+        Self::simple("string")
     }
 
-    /// Create an integer schema.
+    /// `{"type": "integer"}`.
     pub fn integer() -> Self {
-        Self::Simple {
-            type_name: "integer".to_string(),
-        }
+        Self::simple("integer")
     }
 
-    /// Create a number schema.
+    /// `{"type": "number"}`.
     pub fn number() -> Self {
-        Self::Simple {
-            type_name: "number".to_string(),
-        }
+        Self::simple("number")
     }
 
-    /// Create a boolean schema.
+    /// `{"type": "boolean"}`.
     pub fn boolean() -> Self {
-        Self::Simple {
-            type_name: "boolean".to_string(),
-        }
+        Self::simple("boolean")
     }
 
-    /// Create an object schema with the given properties.
-    pub fn object(properties: HashMap<String, Schema>) -> Self {
+    /// An object with these properties. A `HashMap`, a `BTreeMap` or an
+    /// array of pairs all work.
+    pub fn object<K: Into<String>>(properties: impl IntoIterator<Item = (K, Schema)>) -> Self {
         Self::Object {
             type_name: "object".to_string(),
             properties: properties
                 .into_iter()
-                .map(|(k, v)| (k, Box::new(v)))
+                .map(|(k, v)| (k.into(), Box::new(v)))
                 .collect(),
         }
     }
 
-    /// Create an array schema with the given item type.
+    /// An array of `items`.
     pub fn array(items: Schema) -> Self {
         Self::Array {
             type_name: "array".to_string(),
             items: Box::new(items),
         }
     }
+
+    /// A reference to `#/components/schemas/{name}`.
+    pub fn reference(name: &str) -> Self {
+        Self::Ref {
+            reference: format!("#/components/schemas/{name}"),
+        }
+    }
+
+    /// The empty schema, `{}`: any value.
+    pub fn any() -> Self {
+        Self::Json(serde_json::Value::Object(Default::default()))
+    }
+
+    /// Wrap a schema written as JSON, picking the variant that fits.
+    ///
+    /// ```rust
+    /// use toxi_openapi::Schema;
+    ///
+    /// let s = Schema::from_json(serde_json::json!({"type": "string"}));
+    /// assert_eq!(s, Schema::string());
+    /// ```
+    pub fn from_json(value: serde_json::Value) -> Self {
+        serde_json::from_value(value.clone()).unwrap_or(Self::Json(value))
+    }
+
+    /// The schema as JSON.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or_default()
+    }
+
+    /// The schema of a type that derives `JsonSchema`, with everything it
+    /// refers to written inline.
+    ///
+    /// ```rust
+    /// use toxi_openapi::Schema;
+    ///
+    /// assert_eq!(Schema::of::<String>(), Schema::string());
+    /// ```
+    pub fn of<T: schemars::JsonSchema + ?Sized>() -> Self {
+        let mut value = schemars::generate::SchemaSettings::draft2020_12()
+            .with(|s| {
+                s.inline_subschemas = true;
+                s.meta_schema = None;
+            })
+            .into_generator()
+            .into_root_schema_for::<T>()
+            .to_value();
+        if let Some(map) = value.as_object_mut() {
+            map.remove("title");
+        }
+        Self::from_json(value)
+    }
 }
 
-/// A [`Schema`] for a Rust type.
+/// The [`Schema`] of a Rust type.
 ///
-/// Implemented for `String`, `bool`, `i32`, `i64`, `u32`, `u64`, `f32`,
-/// `f64` and `Vec<T> where T: ToSchema`. There is no derive macro and
-/// nothing else is covered, `&str`, `u8`, `usize`, `Option<T>`, maps and
-/// your own structs included. Implement it where you want it.
+/// Implemented for every type that implements `schemars::JsonSchema`, which
+/// is what `#[derive(JsonSchema)]` gives you, and the standard library types
+/// already. See [`Schema::of`].
 ///
 /// ```rust
 /// use toxi_openapi::{Schema, ToSchema};
 ///
-/// struct UserId(u64);
-///
-/// impl ToSchema for UserId {
-///     fn schema() -> Schema {
-///         Schema::integer()
-///     }
-/// }
-///
-/// assert!(matches!(<Vec<UserId> as ToSchema>::schema(), Schema::Array { .. }));
+/// assert_eq!(<String as ToSchema>::schema(), Schema::string());
+/// assert!(matches!(<Vec<String> as ToSchema>::schema(), Schema::Array { .. }));
 /// ```
 pub trait ToSchema {
-    /// Resolve the schema representation for this type.
+    /// The schema.
     fn schema() -> Schema;
 }
 
-impl ToSchema for String {
+impl<T: schemars::JsonSchema + ?Sized> ToSchema for T {
     fn schema() -> Schema {
-        Schema::string()
-    }
-}
-impl ToSchema for bool {
-    fn schema() -> Schema {
-        Schema::boolean()
-    }
-}
-impl ToSchema for i32 {
-    fn schema() -> Schema {
-        Schema::integer()
-    }
-}
-impl ToSchema for i64 {
-    fn schema() -> Schema {
-        Schema::integer()
-    }
-}
-impl ToSchema for u32 {
-    fn schema() -> Schema {
-        Schema::integer()
-    }
-}
-impl ToSchema for u64 {
-    fn schema() -> Schema {
-        Schema::integer()
-    }
-}
-impl ToSchema for f32 {
-    fn schema() -> Schema {
-        Schema::number()
-    }
-}
-impl ToSchema for f64 {
-    fn schema() -> Schema {
-        Schema::number()
-    }
-}
-impl<T: ToSchema> ToSchema for Vec<T> {
-    fn schema() -> Schema {
-        Schema::array(T::schema())
+        Schema::of::<T>()
     }
 }

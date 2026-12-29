@@ -25,6 +25,7 @@ jobs:
           [patch.crates-io]
           toxi-config = { git = "https://github.com/toxi-rs/toxi-config.git", branch = "main" }
           toxi-core = { git = "https://github.com/toxi-rs/toxi-core.git", branch = "main" }
+          toxi-macros = { git = "https://github.com/toxi-rs/toxi-macros.git", branch = "main" }
           EOF
       - name: Check all targets
         run: cargo check --all-targets

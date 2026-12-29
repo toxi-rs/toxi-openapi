@@ -1,238 +1,306 @@
 # toxi-openapi
 
-Describe your API as an OpenAPI 3.1 document in Rust and serve it, with a
-Swagger UI page, from a Toxi router.
+An OpenAPI 3.1 document written from your Toxi routes and handler types,
+served with a docs page. You do not write the schema.
 
-You write the document yourself with a builder. Nothing is read from your
-routes, so keep the document in step with your handlers.
+- Paths, methods and path parameters come from the router.
+- Query parameters, request bodies and path parameter types come from the
+  handler's arguments. Responses come from its return type.
+- The doc comment on a handler becomes its summary and description.
+- Your serde attributes are respected: `rename`, `rename_all`, `skip`,
+  `flatten`, `default`, `skip_serializing_if`, and every enum tagging.
 
 ## Install
+
+Through the facade:
+
+```toml
+[dependencies]
+toxi = { version = "4", features = ["openapi"] }
+schemars = "1"
+```
+
+Or on its own, next to `toxi-core`:
 
 ```toml
 [dependencies]
 toxi-openapi = "4"
+schemars = "1"
 ```
 
-Or through the facade:
+`schemars` provides `#[derive(JsonSchema)]`, which reads your serde
+attributes. If you would rather not add it, put
+`use toxi::openapi::schemars;` (or `use toxi_openapi::schemars;`) at the
+top of each module that derives it.
 
-```toml
-toxi = { version = "4", features = ["openapi"] }
-```
+When the `openapi` feature is off, none of this is compiled and the router
+records nothing.
 
 ## Quick start
 
 ```rust,no_run
-use toxi_core::{Request, Result, Router, Server};
-use toxi_openapi::{
-    get_operation, post_operation, AutoDocs, OpenApiBuilder, Parameter, PathItem,
-    RequestBody, Response, Schema,
-};
+use serde::{Deserialize, Serialize};
+use toxi_core::{Json, Path, Result, Router, Server};
+use toxi_openapi::{api, JsonSchema, OpenApiExt};
 
-async fn list_users(_req: Request) -> Result<toxi_core::Response> {
-    Ok(toxi_core::Response::json([] as [String; 0]))
+#[derive(Serialize, JsonSchema)]
+struct User {
+    id: u64,
+    name: String,
 }
 
-async fn create_user(_req: Request) -> Result<toxi_core::Response> {
-    Ok(toxi_core::Response::json(serde_json::json!({ "id": 1 })))
+#[derive(Deserialize, JsonSchema)]
+struct NewUser {
+    name: String,
+}
+
+/// Fetch a user
+///
+/// 404 when there is no such user.
+#[api(tag = "users", response(404, "no such user"))]
+async fn show(Path(id): Path<u64>) -> Result<Json<User>> {
+    Ok(Json(User { id, name: "Ada".into() }))
+}
+
+/// Create a user
+#[api(tag = "users", security = "bearer")]
+async fn create(Json(new): Json<NewUser>) -> Result<Json<User>> {
+    Ok(Json(User { id: 2, name: new.name }))
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let spec = OpenApiBuilder::new("Users API", "1.0.0")
-        .description("Everything about users")
-        .server("https://api.example.com", Some("production".to_string()))
-        .path(
-            "/users",
-            PathItem::default()
-                .with_get(
-                    get_operation("List users")
-                        .add_tag("users")
-                        .add_parameter(Parameter::query("page", Schema::integer()))
-                        .add_response("200", Response::json("a page of users", Schema::array(Schema::string()))),
-                )
-                .with_post(
-                    post_operation("Create a user")
-                        .add_tag("users")
-                        .with_request_body(RequestBody::json(Schema::string()))
-                        .add_response("201", Response::new("created"))
-                        .add_response("400", Response::new("bad input")),
-                ),
-        )
-        .build();
-
     let mut router = Router::new();
-    router.get("/users", list_users);
-    router.post("/users", create_user);
+    router.get("/users/:id", show);
+    router.post("/users", create);
 
-    Server::new(router.with_auto_docs(spec))
-        .listen("127.0.0.1:3000")
-        .await
+    router
+        .openapi("/openapi.json")
+        .title("Users API")
+        .version("1.0.0")
+        .bearer_auth()
+        .docs_ui("/docs");
+
+    Server::new(router).listen("127.0.0.1:3000").await
 }
 ```
 
-This serves your API on port 3000, the document at `/openapi.json` and
-Swagger UI at `/api/docs`.
+The document is at `/openapi.json` and the docs page at `/docs`.
 
-## Building schemas
+Call `openapi` after your other routes: the document is written from the
+routes registered so far, when the statement ends.
 
-```rust
-use std::collections::HashMap;
-use toxi_openapi::Schema;
+## What comes from where
 
-let user = Schema::object(HashMap::from([
-    ("id".to_string(), Schema::integer()),
-    ("name".to_string(), Schema::string()),
-    ("tags".to_string(), Schema::array(Schema::string())),
-]));
-
-let json = serde_json::to_value(&user).unwrap();
-assert_eq!(json["type"], "object");
-assert_eq!(json["properties"]["tags"]["items"]["type"], "string");
-```
-
-The constructors are `string`, `integer`, `number`, `boolean`, `object` and
-`array`. For `$ref`, `oneOf`, `anyOf`, `enum`, `format` or a `required`
-list, write the JSON by hand and serve it as a file.
-
-`Schema` is for writing documents. To read one, use `serde_json::Value`.
-
-### Schemas from Rust types
-
-`ToSchema` gives the schema for common types:
-
-```rust
-use toxi_openapi::{Schema, ToSchema};
-
-assert!(matches!(<String as ToSchema>::schema(), Schema::Simple { .. }));
-assert!(matches!(<Vec<i32> as ToSchema>::schema(), Schema::Array { .. }));
-```
-
-| Type | Schema |
+| In the handler | In the document |
 |---|---|
-| `String` | `{"type":"string"}` |
-| `bool` | `{"type":"boolean"}` |
-| `i32`, `i64`, `u32`, `u64` | `{"type":"integer"}` |
-| `f32`, `f64` | `{"type":"number"}` |
-| `Vec<T>` where `T: ToSchema` | `{"type":"array","items":...}` |
+| route `/users/:id` | path `/users/{id}`, a required `id` parameter |
+| route `/files/*rest` | path `/files/{rest}` |
+| `Path<u64>` | `id` typed as an integer |
+| `Path<(String, u32)>` | parameters typed by position |
+| `Path<MyStruct>` | parameters typed by field name |
+| `Query<Page>` | one query parameter per field, required unless `Option` or `default` |
+| `Json<T>` | an `application/json` body |
+| `Form<T>` | an `application/x-www-form-urlencoded` body |
+| `RawBody<String>` | a `text/plain` body |
+| `RawBody<Bytes>`, `RawBody<Vec<u8>>` | an `application/octet-stream` body |
+| `Multipart` | a `multipart/form-data` body, with the `multipart` feature |
+| `WebSocketUpgrade` | a `101` response |
+| `State<T>`, `Cookies`, `Trace`, `Request` | nothing |
+| returns `Json<T>` | `200` with a JSON body |
+| returns `Result<Json<T>>` | that, plus a `default` error response `{"error": "..."}` |
+| returns `Response` | `200` with no body described |
+| doc comment | first paragraph is the summary, the rest the description |
+| function name | `operationId` |
 
-Implement `ToSchema` for your own types, or build their schema with
-`Schema::object`.
+Named types become `$ref`s into `components/schemas`. Request types follow
+serde's deserialize rules and response types its serialize rules, so a
+field with `#[serde(default)]` is optional in a request and one with
+`skip_serializing_if` is optional in a response. When a type comes out
+different each way, the response copy is named `{Name}Output`.
 
-## Describing operations
+Handlers can return `Json<T>` or `Result<Json<T>>` directly; with the
+`openapi` feature or without it.
 
-`get_operation(summary)` and `post_operation(summary)` start an operation.
-Chain the rest.
+## `#[api]`
 
-```rust
-use toxi_openapi::{get_operation, Parameter, Response, Schema};
+`#[api]` is optional. Put it on a handler to get the doc comment, the
+argument types and these options:
 
-let op = get_operation("Fetch a user")
-    .with_description("By id. 404 when there is no such user.")
-    .add_tag("users")
-    .add_parameter(Parameter::path("id", Schema::integer()))
-    .add_parameter(Parameter::query("expand", Schema::string()).required(false))
-    .add_response("200", Response::json("the user", Schema::string()))
-    .add_response("404", Response::new("no such user"));
-
-let json = serde_json::to_value(&op).unwrap();
-assert_eq!(json["parameters"][0]["in"], "path");
-assert_eq!(json["parameters"][0]["required"], true);
-assert!(json["responses"]["404"].get("content").is_none());
-```
-
-A request body:
-
-```rust
-use toxi_openapi::{post_operation, RequestBody, Response, Schema};
-
-let op = post_operation("Create a user")
-    .with_request_body(RequestBody::json(Schema::string()).with_description("the user"))
-    .add_response("201", Response::new("created"));
-
-let json = serde_json::to_value(&op).unwrap();
-assert!(json.get("requestBody").is_some());
-assert_eq!(json["requestBody"]["content"]["application/json"]["schema"]["type"], "string");
-```
-
-Things to know:
-
-- `PathItem` holds `get`, `post`, `put` and `delete`.
-- Give every operation at least one response. OpenAPI requires it.
-- `Parameter::path` is required. Other parameters are optional unless you
-  call `.required(true)`.
-- `RequestBody::json` is required unless you call `.required(false)`.
-- Adding the same status twice keeps the last one.
-- Path order in the JSON output can change between runs. Sort it if you
-  commit the file.
-
-## The document
-
-`OpenApiBuilder::new(title, version)` starts a document with
-`"openapi": "3.1.0"`. Empty optional fields are left out of the JSON.
-
-```rust
-use toxi_openapi::OpenApiBuilder;
-
-let spec = OpenApiBuilder::new("Users API", "1.0.0").build();
-let json = serde_json::to_value(&spec).unwrap();
-
-assert_eq!(json["openapi"], "3.1.0");
-assert_eq!(json["info"]["title"], "Users API");
-assert!(json.get("servers").is_none());
-```
-
-To get pretty-printed JSON, call `to_json` on the builder before `build()`:
-
-```rust
-use toxi_openapi::OpenApiBuilder;
-
-let builder = OpenApiBuilder::new("Users API", "1.0.0").description("pretty printed");
-let text = builder.to_json().unwrap();
-assert!(text.contains("\"title\": \"Users API\""));
-
-let spec = builder.build();
-assert_eq!(spec.info.version, "1.0.0");
-```
-
-To add shared schemas, set `spec.components` on the built value.
-
-## Serving it
-
-`with_auto_docs` adds two routes to a router:
-
-| Route | Serves |
+| Option | Does |
 |---|---|
-| `GET /openapi.json` | the document |
-| `GET /api/docs` | Swagger UI |
+| `tag = "users"`, `tags("a", "b")` | group it |
+| `operation_id = "getUser"` | replace the function name |
+| `summary = "..."`, `description = "..."` | replace the doc comment |
+| `response(404)` | add a response, described by its reason phrase |
+| `response(404, "no such user")` | with your words |
+| `response(409, "taken", body = Conflict)` | with a JSON body |
+| `security = "bearer"`, `security("bearer", "api_key")` | require schemes |
+| `public` | no security, whatever the document requires |
+| `deprecated` | mark it |
+| `hidden` | leave it out |
+| `strict` | fail to compile if an argument or return type has no schema |
+
+```rust
+use toxi_core::{Json, Result};
+use toxi_openapi::{api, JsonSchema};
+
+#[derive(serde::Serialize, JsonSchema)]
+struct Conflict {
+    field: String,
+}
+
+/// Rename the account
+#[api(tag = "account", response(409, "name taken", body = Conflict), deprecated)]
+async fn rename(Json(name): Json<String>) -> Result<Json<String>> {
+    Ok(Json(name))
+}
+```
+
+A route without `#[api]` is still in the document, with what the router
+knows on its own: its path parameters as strings, that it reads a JSON or
+form body, that it returns JSON. A type without `JsonSchema` does not stop
+the build either: its body is documented as any JSON. Turn on `strict`
+(per handler, or the crate feature) to make both of those errors instead.
+
+## Security
+
+The names match what `toxi-auth` checks:
 
 ```rust
 use toxi_core::Router;
-use toxi_openapi::{AutoDocs, OpenApiBuilder};
+use toxi_openapi::{OpenApiExt, SecurityScheme};
 
-let spec = OpenApiBuilder::new("Users API", "1.0.0").build();
-let _router = Router::new().with_auto_docs(spec);
+let mut router = Router::new();
+router
+    .openapi("/openapi.json")
+    .bearer_auth()                // "bearer": Authorization: Bearer <jwt>
+    .api_key_auth()               // "api_key": X-API-Key
+    .security_scheme("session", SecurityScheme::api_key_cookie("sid"))
+    .security("bearer");          // every operation, unless marked public
 ```
 
-To use other paths, or put the docs behind auth, serve them yourself:
-`generate_docs_html(&spec)` returns the page and `serde_json::to_vec(&spec)`
-the document.
+Then `#[api(security = "api_key")]` on a handler, or `#[api(public)]` to
+opt one out of the document-wide `security`.
+
+A custom extractor can say what it needs itself:
 
 ```rust
-use toxi_openapi::{generate_docs_html, OpenApiBuilder};
+use toxi_core::{Error, FromRequest, Request, Result};
+use toxi_openapi::{DescribeCx, OperationInput};
 
-let spec = OpenApiBuilder::new("Users API", "1.0.0").build();
-let html = generate_docs_html(&spec);
+struct ApiKey(String);
 
-assert!(html.contains("<title>Users API - API Documentation</title>"));
+impl FromRequest for ApiKey {
+    async fn from_request(req: &mut Request) -> Result<Self> {
+        req.headers()
+            .get("x-api-key")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| ApiKey(v.to_string()))
+            .ok_or_else(|| Error::Unauthorized("no key".into()))
+    }
+}
+
+impl OperationInput for ApiKey {
+    fn describe(cx: &mut DescribeCx<'_>) {
+        cx.add_security("api_key");
+    }
+}
 ```
 
-The page loads Swagger UI from `cdn.jsdelivr.net`, so the browser needs
-internet access. It also embeds the whole document, so leave out anything
-you would not publish.
+## The docs page
+
+`docs_ui(path)` serves RapiDoc. With the default `vendored-ui` feature it
+comes from your binary, so the page works offline. Swagger UI and Scalar
+load from `cdn.jsdelivr.net` at a pinned version:
+
+```rust
+use toxi_core::Router;
+use toxi_openapi::{OpenApiExt, Ui};
+
+let mut router = Router::new();
+router.openapi("/openapi.json").ui(Ui::SwaggerUi).docs_ui("/docs");
+```
+
+The page and the document are public. To put them behind auth, write the
+document yourself and serve it from your own handler, as below.
+
+## More settings
+
+Everything else goes on the same chain: `description`, `server`, `tag`
+(a tag with a description), `nest` and `map`.
+
+```rust
+use toxi_core::Router;
+use toxi_openapi::OpenApiExt;
+
+let mut admin = Router::new();
+let mut router = Router::new();
+router
+    .openapi("/openapi.json")
+    .description("Everything about users.")
+    .server("https://api.example.com")
+    .tag("users", "People with accounts")
+    // routes of a router you serve under /admin some other way
+    .nest("/admin", &admin)
+    // anything else, on the finished document
+    .map(|spec| spec.info.title.push_str(" (beta)"));
+```
+
+To get the document without serving it, for a test or to write it to a
+file, use `OpenApi` directly:
+
+```rust
+use toxi_core::Router;
+use toxi_openapi::OpenApi;
+
+let router = Router::new();
+let spec = OpenApi::new("Users API", "1.0.0").document(&router);
+let json: String = spec.to_json();
+assert!(json.contains("\"openapi\": \"3.1.0\""));
+```
+
+Maps in the document are sorted, so the output is the same on every run
+and a committed copy diffs cleanly.
+
+## Writing a document by hand
+
+`OpenApiBuilder` and the types in `spec` are still here:
+
+```rust
+use toxi_openapi::{get_operation, OpenApiBuilder, Parameter, PathItem, Response, Schema};
+
+let spec = OpenApiBuilder::new("Users API", "1.0.0")
+    .path(
+        "/users/{id}",
+        PathItem::default().with_get(
+            get_operation("Fetch a user")
+                .add_parameter(Parameter::path("id", Schema::integer()))
+                .add_response("200", Response::json("the user", Schema::reference("User"))),
+        ),
+    )
+    .build();
+
+let json = serde_json::to_value(&spec).unwrap();
+assert_eq!(json["paths"]["/users/{id}"]["get"]["parameters"][0]["in"], "path");
+```
+
+`Schema` reads back exactly what it wrote, including keywords it has no
+variant for, which are kept as JSON in `Schema::Json`. `Schema::of::<T>()`
+gives the schema of any `JsonSchema` type.
+
+`with_auto_docs(spec)` serves a hand-written document at `/openapi.json`
+with Swagger UI at `/api/docs`.
 
 ## Feature flags
 
-None. Everything is always available.
+| Feature | Default | Does |
+|---|---|---|
+| `vendored-ui` | yes | serve RapiDoc from the binary instead of a CDN |
+| `multipart` | no | describe `Multipart` bodies |
+| `strict` | no | every `#[api]` type needs a schema, every route needs `#[api]` |
+
+More in [docs/](docs/README.md).
 
 [Docs](https://rust-toxi.dev/docs/toxi-openapi) ·
 [Repo](https://github.com/toxi-rs/toxi-openapi) ·

@@ -1,7 +1,5 @@
 //! [`OpenApiBuilder`] and the two operation helpers.
 
-use std::collections::HashMap;
-
 use crate::spec::{Info, OpenApiSpec, Operation, PathItem, Server};
 
 /// Builds an [`OpenApiSpec`].
@@ -37,9 +35,11 @@ impl OpenApiBuilder {
                     version: version.into(),
                     description: None,
                 },
-                paths: HashMap::new(),
-                components: None,
                 servers: None,
+                paths: Default::default(),
+                components: None,
+                security: None,
+                tags: None,
             },
         }
     }
@@ -62,10 +62,8 @@ impl OpenApiBuilder {
 
     /// Add a path item.
     ///
-    /// Inserts into a `HashMap`, so a second call with the same path
-    /// replaces the first, and the key order in the serialized document
-    /// moves between runs. Sort it yourself before committing the output
-    /// to a repository.
+    /// A second call with the same path replaces the first. Paths come out
+    /// sorted.
     pub fn path(mut self, path: impl Into<String>, item: PathItem) -> Self {
         self.spec.paths.insert(path.into(), item);
         self
@@ -99,11 +97,7 @@ impl OpenApiBuilder {
 pub fn get_operation(summary: impl Into<String>) -> Operation {
     Operation {
         summary: Some(summary.into()),
-        description: None,
-        tags: None,
-        parameters: None,
-        request_body: None,
-        responses: HashMap::new(),
+        ..Default::default()
     }
 }
 
@@ -113,11 +107,7 @@ pub fn get_operation(summary: impl Into<String>) -> Operation {
 pub fn post_operation(summary: impl Into<String>) -> Operation {
     Operation {
         summary: Some(summary.into()),
-        description: None,
-        tags: None,
-        parameters: None,
-        request_body: None,
-        responses: HashMap::new(),
+        ..Default::default()
     }
 }
 
@@ -164,7 +154,7 @@ mod tests {
     fn to_schema_infers_basic_types() {
         let string_schema = <String as ToSchema>::schema();
         let vec_schema = <Vec<i32> as ToSchema>::schema();
-        assert!(matches!(string_schema, Schema::Simple { .. }));
+        assert_eq!(string_schema, Schema::string());
         assert!(matches!(vec_schema, Schema::Array { .. }));
     }
 }

@@ -1,59 +1,92 @@
 //! # Toxi OpenAPI
 //!
-//! Write an OpenAPI 3.1 document by hand and serve it, with Swagger UI,
-//! from a Toxi router.
+//! An OpenAPI 3.1 document written from your routes and handler types, and
+//! a docs page to read it in.
 //!
 //! ```rust
-//! use toxi_core::Router;
-//! use toxi_openapi::{
-//!     get_operation, AutoDocs, OpenApiBuilder, Parameter, PathItem, Response, Schema,
-//! };
+//! use serde::{Deserialize, Serialize};
+//! use toxi_core::{Json, Path, Result, Router};
+//! use toxi_openapi::{api, JsonSchema, OpenApiExt};
 //!
-//! let spec = OpenApiBuilder::new("Users API", "1.0.0")
-//!     .description("Everything about users")
-//!     .server("https://api.example.com", None)
-//!     .path(
-//!         "/users",
-//!         PathItem::default().with_get(
-//!             get_operation("List users")
-//!                 .add_tag("users")
-//!                 .add_parameter(Parameter::query("page", Schema::integer()))
-//!                 .add_response("200", Response::json("a page", Schema::array(Schema::string()))),
-//!         ),
-//!     )
-//!     .build();
+//! #[derive(Serialize, JsonSchema)]
+//! struct User {
+//!     id: u64,
+//!     name: String,
+//! }
 //!
-//! // GET /openapi.json and GET /api/docs
-//! let _router = Router::new().with_auto_docs(spec);
+//! /// Fetch a user
+//! ///
+//! /// 404 when there is no such user.
+//! #[api(tag = "users", response(404, "no such user"))]
+//! async fn show(Path(id): Path<u64>) -> Result<Json<User>> {
+//!     Ok(Json(User { id, name: "Ada".into() }))
+//! }
+//!
+//! let mut router = Router::new();
+//! router.get("/users/:id", show);
+//! router.openapi("/openapi.json").title("Users API").docs_ui("/docs");
 //! ```
 //!
-//! The document is written by hand: nothing is read from your routes.
-//! [`ToSchema`] gives schemas for common Rust types, and [`Schema`] builds
-//! the rest.
+//! - Paths, methods and path parameters come from the router.
+//! - Parameter, body and response types come from the handler's
+//!   arguments and return type, through [`JsonSchema`], which reads your
+//!   serde attributes.
+//! - `#[api]` adds the doc comment as summary and description, and takes
+//!   tags, extra responses and security. A route without it is still in
+//!   the document, with what the router alone knows.
 //!
-//! [`AutoDocs::with_auto_docs`] adds `GET /openapi.json` and
-//! `GET /api/docs` to a [`Router`](toxi_core::Router). To serve them at
-//! other paths, call [`generate_docs_html`] yourself.
+//! [`OpenApiBuilder`] is still here for writing a document by hand.
 //!
 //! See the README for a full walkthrough.
 
-#[cfg(doctest)]
-#[doc = include_str!("../README.md")]
-pub struct ReadmeExamples;
+#![warn(missing_docs)]
 
-/// [`OpenApiBuilder`] and the operation helpers.
+// the README and docs pages are compiled as doctests
+#[cfg(doctest)]
+mod prose {
+    #[doc = include_str!("../README.md")]
+    pub struct Readme;
+    #[doc = include_str!("../docs/how-it-works.md")]
+    pub struct HowItWorks;
+    #[doc = include_str!("../docs/recipes.md")]
+    pub struct Recipes;
+}
+
+/// [`OpenApiBuilder`] and the operation helpers, for documents by hand.
 pub mod builder;
+/// How types describe themselves: [`OperationInput`], [`OperationOutput`].
+pub mod describe;
+mod docs;
+mod generate;
+#[doc(hidden)]
+pub mod private;
 /// [`Schema`] and [`ToSchema`].
 pub mod schema;
-/// Serving the document and the Swagger UI page.
+/// Serving a hand-written document with [`AutoDocs`].
 pub mod serve;
 /// The document types.
 pub mod spec;
+mod ui;
 
 pub use builder::{get_operation, post_operation, OpenApiBuilder};
+pub use describe::{DescribeCx, OperationInput, OperationOutput};
+pub use docs::{Docs, OpenApiExt};
+pub use generate::OpenApi;
 pub use schema::{Schema, ToSchema};
 pub use serve::{generate_docs_html, AutoDocs};
 pub use spec::{
     Components, Info, MediaType, OpenApiSpec, Operation, Parameter, ParameterLocation, PathItem,
-    RequestBody, Response, Server,
+    RequestBody, Response, SecurityRequirement, SecurityScheme, Server, Tag,
 };
+pub use ui::Ui;
+
+/// Describe a handler: doc comment, tags, responses, security.
+///
+/// See the crate README for every option.
+pub use toxi_macros::api_direct as api;
+
+/// The derive and trait for schemas. Re-exported from `schemars`.
+pub use schemars::JsonSchema;
+
+/// `schemars` itself, for `#[schemars(crate = "toxi_openapi::schemars")]`.
+pub use schemars;

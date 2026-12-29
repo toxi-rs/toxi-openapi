@@ -11,7 +11,8 @@ pub trait AutoDocs {
     /// Both bodies are rendered once here and served as shared bytes, so
     /// a hit on either serializes nothing. The spec is taken by value and
     /// not kept: changing the document afterwards means building another
-    /// router. The two paths are fixed.
+    /// router. The two paths are fixed. For a document written from your
+    /// routes, see [`OpenApiExt`](crate::OpenApiExt).
     ///
     /// ```rust
     /// use toxi_core::Router;
@@ -40,31 +41,33 @@ impl AutoDocs for toxi_core::Router {
         let spec_json = rendered_json.clone();
         self.get("/openapi.json", move || {
             let spec_json = spec_json.clone();
-            async move { json_bytes_response(&spec_json, "application/json") }
+            async move { bytes_response(&spec_json, "application/json", None) }
         });
 
         let spec_docs = rendered_docs;
         self.get("/api/docs", move || {
             let spec_docs = spec_docs.clone();
-            async move { html_bytes_response(&spec_docs) }
+            async move { bytes_response(&spec_docs, "text/html; charset=utf-8", None) }
         });
 
         self
     }
 }
 
-/// Serve pre-serialized bytes with a JSON content type.
-fn json_bytes_response(body: &bytes::Bytes, content_type: &'static str) -> toxi_core::ToxiResponse {
-    let res = http::Response::builder()
-        .header(http::header::CONTENT_TYPE, content_type)
+/// Serve rendered bytes, with an optional `cache-control`.
+pub(crate) fn bytes_response(
+    body: &bytes::Bytes,
+    content_type: &'static str,
+    cache: Option<&'static str>,
+) -> toxi_core::ToxiResponse {
+    let mut res = http::Response::builder().header(http::header::CONTENT_TYPE, content_type);
+    if let Some(cache) = cache {
+        res = res.header(http::header::CACHE_CONTROL, cache);
+    }
+    let res = res
         .body(toxi_core::types::Body::from(body.clone()))
         .expect("static docs response builds");
     toxi_core::ToxiResponse::new(res)
-}
-
-/// Serve pre-rendered HTML bytes.
-fn html_bytes_response(body: &bytes::Bytes) -> toxi_core::ToxiResponse {
-    json_bytes_response(body, "text/html")
 }
 
 /// The Swagger UI page for a document.
@@ -88,7 +91,7 @@ fn html_bytes_response(body: &bytes::Bytes) -> toxi_core::ToxiResponse {
 /// ```
 pub fn generate_docs_html(spec: &OpenApiSpec) -> String {
     let spec_json = serde_json::to_string_pretty(spec).unwrap_or_else(|_| "{}".to_string());
-    let safe_title = html_escape(&spec.info.title);
+    let safe_title = crate::ui::escape(&spec.info.title);
     let safe_spec_json = spec_json.replace("</script>", "<\\/script>");
     
     format!(r#"<!DOCTYPE html>
@@ -116,13 +119,4 @@ pub fn generate_docs_html(spec: &OpenApiSpec) -> String {
     </script>
 </body>
 </html>"#, safe_title, safe_spec_json)
-}
-
-fn html_escape(input: &str) -> String {
-    input
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#x27;")
 }
