@@ -6,6 +6,8 @@ which remains the full documentation hub.
 
 ## 4.0.0 - 2026-12-18
 
+An OpenAPI document written from your routes and handler types, with a docs page and no hand-written spec.
+
 ### Added
 
 - The document is written from your routes. `router.openapi("/openapi.json")`
