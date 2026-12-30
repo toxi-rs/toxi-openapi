@@ -40,8 +40,8 @@ An OpenAPI document written from your routes and handler types, with a docs page
 
 ### Fixed
 
-- `Schema` reads back what it wrote. An object or array used to come back
-  as a bare type name with its properties or items dropped. Keywords
+- `Schema` reads back what it wrote, objects and arrays included, with
+  their properties and items. Keywords
   without a variant of their own (`format`, `required`, `oneOf`, ...) are
   kept in `Schema::Json`.
 - The document comes out in the same order every run: maps are
@@ -62,8 +62,7 @@ An OpenAPI document written from your routes and handler types, with a docs page
 - A request body serializes as `requestBody`, so Swagger UI and client
   generators see it. If you parsed this crate's output by the old
   `request_body` key, read `requestBody`.
-- Builds against toxi-core 4. 3.1.1 did not compile against toxi-core 3.2,
-  so this is the version to use with a current toxi-core.
+- Builds against toxi-core 4. Upgrade the two together.
 - The minimum supported Rust version is now 1.89.
 - New README and crate docs with compiled examples.
 
